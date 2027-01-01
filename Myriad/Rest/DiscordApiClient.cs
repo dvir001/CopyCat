@@ -152,6 +152,15 @@ public class DiscordApiClient
             : _client.Patch<Message>($"/webhooks/{applicationId}/{token}/messages/@original",
                 ("EditOriginalInteractionResponse", applicationId), request);
 
+    public Task<Message?> CreateInteractionFollowup(ulong applicationId, string token,
+                                                    WebhookMessageEditRequest request,
+                                                    MultipartFile[]? files = null) =>
+        files is { Length: > 0 }
+            ? _client.PostMultipart<Message>($"/webhooks/{applicationId}/{token}",
+                ("CreateInteractionFollowup", applicationId), request, files)
+            : _client.Post<Message>($"/webhooks/{applicationId}/{token}",
+                ("CreateInteractionFollowup", applicationId), request);
+
     public Task ModifyGuildMember(ulong guildId, ulong userId, ModifyGuildMemberRequest request) =>
         _client.Patch<object>($"/guilds/{guildId}/members/{userId}",
             ("ModifyGuildMember", guildId), request);

@@ -8,7 +8,7 @@ CopyCat is a Discord bot that lets you send messages and voice clips as yourself
 |---------|-------------|
 | `/s` | Send a message (with optional attachment) as yourself through a webhook. Supports replying to other messages. |
 | `/tts` | Generate a text-to-speech voice clip and post it as yourself. Choose from dozens of neural voices (Piper TTS) or novelty voices like Morshu and CABAL. |
-| `/admin` | Bot owner DM-only commands (`servers`, `transfer`, `export`, `leave`) restricted to user IDs listed in `BOT_OWNER_IDS`. |
+| `/admin` | Bot owner DM-only commands (`servers`, `transfer`, `export`, `leave`) with autocomplete, conflict modes (`skip`/`overwrite`), confirmation prompts, and optional data deletion on leave. Restricted to user IDs listed in `BOT_OWNER_IDS`. |
 
 ### TTS voices
 

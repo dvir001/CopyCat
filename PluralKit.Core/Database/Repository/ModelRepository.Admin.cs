@@ -39,6 +39,24 @@ public partial class ModelRepository
             new { ids, names }));
     }
 
+    public async Task OnGuildLeft(ulong guildId, string? name)
+    {
+        if (guildId == 0)
+            return;
+
+        var summary = await GetGuildDataSummary(guildId);
+        if (summary.TotalRows > 0)
+        {
+            if (!string.IsNullOrWhiteSpace(name))
+                await UpsertKnownGuild(guildId, name);
+            return;
+        }
+
+        await _db.Execute(conn => conn.ExecuteAsync(
+            "delete from known_guilds where id = @id",
+            new { id = guildId }));
+    }
+
     public async Task<Dictionary<ulong, string>> GetKnownGuildNames(IEnumerable<ulong> guildIds)
     {
         var ids = guildIds.Where(id => id != 0).Distinct().Select(id => (long)id).ToArray();
@@ -135,7 +153,14 @@ public partial class ModelRepository
             counts.CommandMessages);
     }
 
-    public async Task<GuildDataTransferResult> TransferGuildData(ulong fromGuildId, ulong toGuildId)
+    public async Task<GuildTransferConflicts> GetTransferConflicts(ulong fromGuildId, ulong toGuildId)
+    {
+        await using var conn = await _db.Obtain();
+        return await QueryTransferConflicts(conn, null, fromGuildId, toGuildId);
+    }
+
+    public async Task<GuildDataTransferResult> TransferGuildData(ulong fromGuildId, ulong toGuildId,
+                                                                 bool overwrite = false)
     {
         if (fromGuildId == 0 || toGuildId == 0)
             throw new ArgumentException("Guild IDs must be non-zero.");
@@ -148,6 +173,8 @@ public partial class ModelRepository
         int autoproxyMoved;
         int messagesMoved;
         int commandMessagesMoved;
+        int overwrittenCount = 0;
+        int skippedCount = 0;
 
         var args = new { fromGuild = fromGuildId, toGuild = toGuildId };
 
@@ -157,72 +184,161 @@ public partial class ModelRepository
             try
             {
                 await conn.ExecuteAsync(
-                    "insert into servers ("
-                  + "    id, log_channel, log_blacklist, blacklist,"
-                  + "    log_cleanup_enabled, invalid_command_response_enabled,"
-                  + "    require_system_tag, suppress_notifications"
-                  + ") "
-                  + "select "
-                  + "    @toGuild, log_channel, log_blacklist, blacklist,"
-                  + "    log_cleanup_enabled, invalid_command_response_enabled,"
-                  + "    require_system_tag, suppress_notifications "
-                  + "from servers where id = @fromGuild "
-                  + "on conflict (id) do update set "
-                  + "    log_channel = excluded.log_channel,"
-                  + "    log_blacklist = excluded.log_blacklist,"
-                  + "    blacklist = excluded.blacklist,"
-                  + "    log_cleanup_enabled = excluded.log_cleanup_enabled,"
-                  + "    invalid_command_response_enabled = excluded.invalid_command_response_enabled,"
-                  + "    require_system_tag = excluded.require_system_tag,"
-                  + "    suppress_notifications = excluded.suppress_notifications",
+                    "select id from servers where id in (@fromGuild, @toGuild) order by id for update",
                     args, tx);
-                serversMoved = await conn.ExecuteAsync("delete from servers where id = @fromGuild", args, tx);
 
-                await conn.ExecuteAsync(
-                    "insert into system_guild ("
-                  + "    system, guild, proxy_enabled, tag, tag_enabled,"
-                  + "    avatar_url, display_name, name_format"
-                  + ") "
-                  + "select "
-                  + "    system, @toGuild, proxy_enabled, tag, tag_enabled,"
-                  + "    avatar_url, display_name, name_format "
-                  + "from system_guild where guild = @fromGuild "
-                  + "on conflict (system, guild) do update set "
-                  + "    proxy_enabled = excluded.proxy_enabled,"
-                  + "    tag = excluded.tag,"
-                  + "    tag_enabled = excluded.tag_enabled,"
-                  + "    avatar_url = excluded.avatar_url,"
-                  + "    display_name = excluded.display_name,"
-                  + "    name_format = excluded.name_format",
-                    args, tx);
-                systemGuildMoved = await conn.ExecuteAsync("delete from system_guild where guild = @fromGuild", args, tx);
+                if (overwrite)
+                {
+                    var conflicts = await QueryTransferConflicts(conn, tx, fromGuildId, toGuildId);
+                    overwrittenCount = conflicts.TotalConflicts;
 
-                await conn.ExecuteAsync(
-                    "insert into member_guild (member, guild, display_name, avatar_url, keep_proxy) "
-                  + "select member, @toGuild, display_name, avatar_url, keep_proxy "
-                  + "from member_guild where guild = @fromGuild "
-                  + "on conflict (member, guild) do update set "
-                  + "    display_name = excluded.display_name,"
-                  + "    avatar_url = excluded.avatar_url,"
-                  + "    keep_proxy = excluded.keep_proxy",
-                    args, tx);
-                memberGuildMoved = await conn.ExecuteAsync("delete from member_guild where guild = @fromGuild", args, tx);
+                    await conn.ExecuteAsync(
+                        "insert into servers ("
+                      + "    id, log_channel, log_blacklist, blacklist,"
+                      + "    log_cleanup_enabled, invalid_command_response_enabled,"
+                      + "    require_system_tag, suppress_notifications"
+                      + ") "
+                      + "select "
+                      + "    @toGuild, log_channel, log_blacklist, blacklist,"
+                      + "    log_cleanup_enabled, invalid_command_response_enabled,"
+                      + "    require_system_tag, suppress_notifications "
+                      + "from servers where id = @fromGuild "
+                      + "on conflict (id) do update set "
+                      + "    log_channel = excluded.log_channel,"
+                      + "    log_blacklist = excluded.log_blacklist,"
+                      + "    blacklist = excluded.blacklist,"
+                      + "    log_cleanup_enabled = excluded.log_cleanup_enabled,"
+                      + "    invalid_command_response_enabled = excluded.invalid_command_response_enabled,"
+                      + "    require_system_tag = excluded.require_system_tag,"
+                      + "    suppress_notifications = excluded.suppress_notifications",
+                        args, tx);
+                    serversMoved = await conn.ExecuteAsync("delete from servers where id = @fromGuild", args, tx);
 
-                await conn.ExecuteAsync(
-                    "insert into autoproxy ("
-                  + "    system, channel_id, guild_id, autoproxy_mode,"
-                  + "    autoproxy_member, last_latch_timestamp"
-                  + ") "
-                  + "select "
-                  + "    system, channel_id, @toGuild, autoproxy_mode,"
-                  + "    autoproxy_member, last_latch_timestamp "
-                  + "from autoproxy where guild_id = @fromGuild "
-                  + "on conflict (system, channel_id, guild_id) do update set "
-                  + "    autoproxy_mode = excluded.autoproxy_mode,"
-                  + "    autoproxy_member = excluded.autoproxy_member,"
-                  + "    last_latch_timestamp = excluded.last_latch_timestamp",
-                    args, tx);
-                autoproxyMoved = await conn.ExecuteAsync("delete from autoproxy where guild_id = @fromGuild", args, tx);
+                    await conn.ExecuteAsync(
+                        "insert into system_guild ("
+                      + "    system, guild, proxy_enabled, tag, tag_enabled,"
+                      + "    avatar_url, display_name, name_format"
+                      + ") "
+                      + "select "
+                      + "    system, @toGuild, proxy_enabled, tag, tag_enabled,"
+                      + "    avatar_url, display_name, name_format "
+                      + "from system_guild where guild = @fromGuild "
+                      + "on conflict (system, guild) do update set "
+                      + "    proxy_enabled = excluded.proxy_enabled,"
+                      + "    tag = excluded.tag,"
+                      + "    tag_enabled = excluded.tag_enabled,"
+                      + "    avatar_url = excluded.avatar_url,"
+                      + "    display_name = excluded.display_name,"
+                      + "    name_format = excluded.name_format",
+                        args, tx);
+                    systemGuildMoved = await conn.ExecuteAsync("delete from system_guild where guild = @fromGuild", args, tx);
+
+                    await conn.ExecuteAsync(
+                        "insert into member_guild (member, guild, display_name, avatar_url, keep_proxy) "
+                      + "select member, @toGuild, display_name, avatar_url, keep_proxy "
+                      + "from member_guild where guild = @fromGuild "
+                      + "on conflict (member, guild) do update set "
+                      + "    display_name = excluded.display_name,"
+                      + "    avatar_url = excluded.avatar_url,"
+                      + "    keep_proxy = excluded.keep_proxy",
+                        args, tx);
+                    memberGuildMoved = await conn.ExecuteAsync("delete from member_guild where guild = @fromGuild", args, tx);
+
+                    await conn.ExecuteAsync(
+                        "insert into autoproxy ("
+                      + "    system, channel_id, guild_id, autoproxy_mode,"
+                      + "    autoproxy_member, last_latch_timestamp"
+                      + ") "
+                      + "select "
+                      + "    system, channel_id, @toGuild, autoproxy_mode,"
+                      + "    autoproxy_member, last_latch_timestamp "
+                      + "from autoproxy where guild_id = @fromGuild "
+                      + "on conflict (system, channel_id, guild_id) do update set "
+                      + "    autoproxy_mode = excluded.autoproxy_mode,"
+                      + "    autoproxy_member = excluded.autoproxy_member,"
+                      + "    last_latch_timestamp = excluded.last_latch_timestamp",
+                        args, tx);
+                    autoproxyMoved = await conn.ExecuteAsync("delete from autoproxy where guild_id = @fromGuild", args, tx);
+                }
+                else
+                {
+                    var insertedServer = await conn.ExecuteAsync(
+                        "insert into servers ("
+                      + "    id, log_channel, log_blacklist, blacklist,"
+                      + "    log_cleanup_enabled, invalid_command_response_enabled,"
+                      + "    require_system_tag, suppress_notifications"
+                      + ") "
+                      + "select "
+                      + "    @toGuild, log_channel, log_blacklist, blacklist,"
+                      + "    log_cleanup_enabled, invalid_command_response_enabled,"
+                      + "    require_system_tag, suppress_notifications "
+                      + "from servers where id = @fromGuild "
+                      + "on conflict (id) do nothing",
+                        args, tx);
+                    if (insertedServer > 0)
+                    {
+                        serversMoved = await conn.ExecuteAsync("delete from servers where id = @fromGuild", args, tx);
+                    }
+                    else
+                    {
+                        serversMoved = 0;
+                        skippedCount += await conn.ExecuteScalarAsync<int>(
+                            "select count(*)::int from servers where id = @fromGuild", args, tx);
+                    }
+
+                    systemGuildMoved = await conn.ExecuteAsync(
+                        "with moved as ("
+                      + "    insert into system_guild ("
+                      + "        system, guild, proxy_enabled, tag, tag_enabled,"
+                      + "        avatar_url, display_name, name_format"
+                      + "    ) "
+                      + "    select "
+                      + "        system, @toGuild, proxy_enabled, tag, tag_enabled,"
+                      + "        avatar_url, display_name, name_format "
+                      + "    from system_guild where guild = @fromGuild "
+                      + "    on conflict (system, guild) do nothing "
+                      + "    returning system"
+                      + ") "
+                      + "delete from system_guild "
+                      + "where guild = @fromGuild and system in (select system from moved)",
+                        args, tx);
+                    skippedCount += await conn.ExecuteScalarAsync<int>(
+                        "select count(*)::int from system_guild where guild = @fromGuild", args, tx);
+
+                    memberGuildMoved = await conn.ExecuteAsync(
+                        "with moved as ("
+                      + "    insert into member_guild (member, guild, display_name, avatar_url, keep_proxy) "
+                      + "    select member, @toGuild, display_name, avatar_url, keep_proxy "
+                      + "    from member_guild where guild = @fromGuild "
+                      + "    on conflict (member, guild) do nothing "
+                      + "    returning member"
+                      + ") "
+                      + "delete from member_guild "
+                      + "where guild = @fromGuild and member in (select member from moved)",
+                        args, tx);
+                    skippedCount += await conn.ExecuteScalarAsync<int>(
+                        "select count(*)::int from member_guild where guild = @fromGuild", args, tx);
+
+                    autoproxyMoved = await conn.ExecuteAsync(
+                        "with moved as ("
+                      + "    insert into autoproxy ("
+                      + "        system, channel_id, guild_id, autoproxy_mode,"
+                      + "        autoproxy_member, last_latch_timestamp"
+                      + "    ) "
+                      + "    select "
+                      + "        system, channel_id, @toGuild, autoproxy_mode,"
+                      + "        autoproxy_member, last_latch_timestamp "
+                      + "    from autoproxy where guild_id = @fromGuild "
+                      + "    on conflict (system, channel_id, guild_id) do nothing "
+                      + "    returning system, channel_id"
+                      + ") "
+                      + "delete from autoproxy a "
+                      + "using moved m "
+                      + "where a.guild_id = @fromGuild and a.system = m.system and a.channel_id = m.channel_id",
+                        args, tx);
+                    skippedCount += await conn.ExecuteScalarAsync<int>(
+                        "select count(*)::int from autoproxy where guild_id = @fromGuild", args, tx);
+                }
 
                 if (!_db.HasSeparateMessagesDatabase)
                 {
@@ -273,13 +389,90 @@ public partial class ModelRepository
             memberGuildMoved,
             autoproxyMoved,
             messagesMoved,
-            commandMessagesMoved);
+            commandMessagesMoved,
+            overwrittenCount,
+            skippedCount);
 
         _logger.Information(
-            "Transferred guild data from {FromGuildId} to {ToGuildId}: {@TransferResult}",
-            fromGuildId, toGuildId, result);
+            "Transferred guild data from {FromGuildId} to {ToGuildId} (overwrite={Overwrite}): {@TransferResult}",
+            fromGuildId, toGuildId, overwrite, result);
 
         return result;
+    }
+
+    public async Task<GuildDataSummary> DeleteGuildData(ulong guildId)
+    {
+        if (guildId == 0)
+            throw new ArgumentException("Guild ID must be non-zero.");
+
+        int serversDeleted;
+        int systemGuildDeleted;
+        int memberGuildDeleted;
+        int autoproxyDeleted;
+        int messagesDeleted;
+        int commandMessagesDeleted;
+
+        var args = new { guildId };
+
+        await using (var conn = await _db.Obtain())
+        await using (var tx = await conn.BeginTransactionAsync())
+        {
+            try
+            {
+                serversDeleted = await conn.ExecuteAsync("delete from servers where id = @guildId", args, tx);
+                systemGuildDeleted = await conn.ExecuteAsync("delete from system_guild where guild = @guildId", args, tx);
+                memberGuildDeleted = await conn.ExecuteAsync("delete from member_guild where guild = @guildId", args, tx);
+                autoproxyDeleted = await conn.ExecuteAsync("delete from autoproxy where guild_id = @guildId", args, tx);
+                await conn.ExecuteAsync("delete from known_guilds where id = @guildId", args, tx);
+
+                if (!_db.HasSeparateMessagesDatabase)
+                {
+                    messagesDeleted = await conn.ExecuteAsync("delete from messages where guild = @guildId", args, tx);
+                    commandMessagesDeleted = await conn.ExecuteAsync("delete from command_messages where guild = @guildId", args, tx);
+                }
+                else
+                {
+                    messagesDeleted = 0;
+                    commandMessagesDeleted = 0;
+                }
+
+                await tx.CommitAsync();
+            }
+            catch
+            {
+                await tx.RollbackAsync();
+                throw;
+            }
+        }
+
+        if (_db.HasSeparateMessagesDatabase)
+        {
+            await using var msgConn = await _db.Obtain(messages: true);
+            await using var msgTx = await msgConn.BeginTransactionAsync();
+            try
+            {
+                messagesDeleted = await msgConn.ExecuteAsync("delete from messages where guild = @guildId", args, msgTx);
+                commandMessagesDeleted = await msgConn.ExecuteAsync("delete from command_messages where guild = @guildId", args, msgTx);
+                await msgTx.CommitAsync();
+            }
+            catch
+            {
+                await msgTx.RollbackAsync();
+                throw;
+            }
+        }
+
+        var deleted = new GuildDataSummary(
+            guildId,
+            serversDeleted,
+            systemGuildDeleted,
+            memberGuildDeleted,
+            autoproxyDeleted,
+            messagesDeleted,
+            commandMessagesDeleted);
+
+        _logger.Information("Deleted saved guild data for {GuildId}: {@DeletedSummary}", guildId, deleted);
+        return deleted;
     }
 
     public async Task<GuildDataExport> ExportGuildData(ulong guildId, string? guildName = null)
@@ -292,13 +485,16 @@ public partial class ModelRepository
         List<CommandMessage> commandMessages;
 
         await using (var conn = await _db.Obtain())
+        await using (var tx = await conn.BeginTransactionAsync())
         {
+            await conn.ExecuteAsync("set transaction isolation level repeatable read, read only", transaction: tx);
+
             serverConfig = await conn.QueryFirstOrDefaultAsync<ServerConfigExportRow>(
                 "select id, log_channel, log_blacklist, blacklist,"
               + " log_cleanup_enabled, invalid_command_response_enabled,"
               + " require_system_tag, suppress_notifications "
               + "from servers where id = @guildId",
-                new { guildId });
+                new { guildId }, tx);
 
             systemGuild = (await conn.QueryAsync<SystemGuildExportRow>(
                 "select sg.system, trim(s.hid) as system_hid, sg.guild, sg.proxy_enabled, sg.tag, sg.tag_enabled,"
@@ -307,7 +503,7 @@ public partial class ModelRepository
               + "left join systems s on s.id = sg.system "
               + "where sg.guild = @guildId "
               + "order by sg.system",
-                new { guildId })).ToList();
+                new { guildId }, tx)).ToList();
 
             memberGuild = (await conn.QueryAsync<MemberGuildExportRow>(
                 "select mg.member, trim(m.hid) as member_hid, m.system, mg.guild,"
@@ -316,7 +512,7 @@ public partial class ModelRepository
               + "left join members m on m.id = mg.member "
               + "where mg.guild = @guildId "
               + "order by mg.member",
-                new { guildId })).ToList();
+                new { guildId }, tx)).ToList();
 
             autoproxy = (await conn.QueryAsync<AutoproxyExportRow>(
                 "select a.system, trim(s.hid) as system_hid, a.channel_id, a.guild_id,"
@@ -327,20 +523,46 @@ public partial class ModelRepository
               + "left join members m on m.id = a.autoproxy_member "
               + "where a.guild_id = @guildId "
               + "order by a.system, a.channel_id",
-                new { guildId })).ToList();
+                new { guildId }, tx)).ToList();
+
+            if (!_db.HasSeparateMessagesDatabase)
+            {
+                messages = (await conn.QueryAsync<PKMessage>(
+                    "select mid, guild, channel, member, sender, original_mid "
+                  + "from messages where guild = @guildId order by mid",
+                    new { guildId }, tx)).ToList();
+
+                commandMessages = (await conn.QueryAsync<CommandMessage>(
+                    "select mid, guild, channel, sender, original_mid "
+                  + "from command_messages where guild = @guildId order by mid",
+                    new { guildId }, tx)).ToList();
+            }
+            else
+            {
+                messages = new List<PKMessage>();
+                commandMessages = new List<CommandMessage>();
+            }
+
+            await tx.CommitAsync();
         }
 
-        await using (var msgConn = await _db.Obtain(messages: true))
+        if (_db.HasSeparateMessagesDatabase)
         {
+            await using var msgConn = await _db.Obtain(messages: true);
+            await using var msgTx = await msgConn.BeginTransactionAsync();
+            await msgConn.ExecuteAsync("set transaction isolation level repeatable read, read only", transaction: msgTx);
+
             messages = (await msgConn.QueryAsync<PKMessage>(
                 "select mid, guild, channel, member, sender, original_mid "
               + "from messages where guild = @guildId order by mid",
-                new { guildId })).ToList();
+                new { guildId }, msgTx)).ToList();
 
             commandMessages = (await msgConn.QueryAsync<CommandMessage>(
                 "select mid, guild, channel, sender, original_mid "
               + "from command_messages where guild = @guildId order by mid",
-                new { guildId })).ToList();
+                new { guildId }, msgTx)).ToList();
+
+            await msgTx.CommitAsync();
         }
 
         return new GuildDataExport(
@@ -353,6 +575,30 @@ public partial class ModelRepository
             autoproxy,
             messages,
             commandMessages);
+    }
+
+    private static async Task<GuildTransferConflicts> QueryTransferConflicts(
+        IPKConnection conn, IPKTransaction? tx, ulong fromGuildId, ulong toGuildId)
+    {
+        var args = new { fromGuild = fromGuildId, toGuild = toGuildId };
+        var serverConflict = await conn.ExecuteScalarAsync<int>(
+            "select count(*)::int from servers s join servers t on t.id = @toGuild where s.id = @fromGuild",
+            args, tx);
+        var systemGuildConflicts = await conn.ExecuteScalarAsync<int>(
+            "select count(*)::int from system_guild s join system_guild t on t.guild = @toGuild and t.system = s.system where s.guild = @fromGuild",
+            args, tx);
+        var memberGuildConflicts = await conn.ExecuteScalarAsync<int>(
+            "select count(*)::int from member_guild s join member_guild t on t.guild = @toGuild and t.member = s.member where s.guild = @fromGuild",
+            args, tx);
+        var autoproxyConflicts = await conn.ExecuteScalarAsync<int>(
+            "select count(*)::int from autoproxy s join autoproxy t on t.guild_id = @toGuild and t.system = s.system and t.channel_id = s.channel_id where s.guild_id = @fromGuild",
+            args, tx);
+
+        return new GuildTransferConflicts(
+            serverConflict,
+            systemGuildConflicts,
+            memberGuildConflicts,
+            autoproxyConflicts);
     }
 
     private static void ApplyCountRows(Dictionary<ulong, MutableGuildCounts> target, IEnumerable<GuildCountRow> rows)
@@ -434,6 +680,15 @@ public record GuildDataSummary(
         ServerConfigCount + SystemGuildCount + MemberGuildCount + AutoproxyCount + MessageCount + CommandMessageCount;
 }
 
+public record GuildTransferConflicts(
+    int ServerConfig,
+    int SystemGuild,
+    int MemberGuild,
+    int Autoproxy)
+{
+    public int TotalConflicts => ServerConfig + SystemGuild + MemberGuild + Autoproxy;
+}
+
 public record GuildDataTransferResult(
     ulong FromGuildId,
     ulong ToGuildId,
@@ -442,7 +697,9 @@ public record GuildDataTransferResult(
     int MemberGuildMoved,
     int AutoproxyMoved,
     int MessagesMoved,
-    int CommandMessagesMoved)
+    int CommandMessagesMoved,
+    int OverwrittenCount = 0,
+    int SkippedCount = 0)
 {
     public int TotalMoved =>
         ServerConfigMoved + SystemGuildMoved + MemberGuildMoved + AutoproxyMoved + MessagesMoved + CommandMessagesMoved;

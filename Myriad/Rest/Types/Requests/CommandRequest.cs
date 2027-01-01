@@ -13,4 +13,7 @@ public record ApplicationCommandRequest
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int[]? Contexts { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int[]? IntegrationTypes { get; init; }
 }

@@ -104,7 +104,8 @@ public class InteractionContext
             });
     }
 
-    public async Task EditReply(string? content = null, Embed[]? embeds = null, MultipartFile[]? files = null)
+    public async Task EditReply(string? content = null, Embed[]? embeds = null, MultipartFile[]? files = null,
+                                MessageComponent[]? components = null)
     {
         var applicationId = _provider.Resolve<BotConfig>().ClientId;
         var attachments = files is { Length: > 0 }
@@ -125,6 +126,37 @@ public class InteractionContext
                 Content = content,
                 Embeds = embeds ?? Array.Empty<Embed>(),
                 Attachments = attachments,
+                Components = components != null
+                    ? Optional<MessageComponent[]?>.Some(components)
+                    : Optional<MessageComponent[]?>.None(),
+            }, files);
+    }
+
+    public async Task SendFollowup(string? content = null, Embed[]? embeds = null, MultipartFile[]? files = null,
+                                   MessageComponent[]? components = null)
+    {
+        var applicationId = _provider.Resolve<BotConfig>().ClientId;
+        var attachments = files is { Length: > 0 }
+            ? files.Select((f, idx) => new AttachmentRequest
+            {
+                Id = (ulong)idx,
+                Description = f.Description,
+                Filename = f.Filename,
+                Waveform = f.Waveform,
+                DurationSecs = f.DurationSecs,
+                IsSpoiler = f.IsSpoiler
+            }).ToArray()
+            : Optional<AttachmentRequest[]?>.None();
+
+        await Rest.CreateInteractionFollowup(applicationId, Event.Token,
+            new WebhookMessageEditRequest
+            {
+                Content = content,
+                Embeds = embeds ?? Array.Empty<Embed>(),
+                Attachments = attachments,
+                Components = components != null
+                    ? Optional<MessageComponent[]?>.Some(components)
+                    : Optional<MessageComponent[]?>.None(),
             }, files);
     }
 

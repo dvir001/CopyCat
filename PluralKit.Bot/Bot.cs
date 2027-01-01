@@ -103,9 +103,17 @@ public class Bot
     {
         if (_runtimeConfig.Exists("disable_events")) return;
 
+        string? leftGuildName = null;
+        if (evt is GuildDeleteEvent gd && !gd.Unavailable)
+            leftGuildName = (await _cache.TryGetGuild(gd.Id))?.Name;
+
         // we HandleGatewayEvent **before** getting the own user, because the own user is set in HandleGatewayEvent for ReadyEvent
         await _cache.HandleGatewayEvent(evt);
         await _cache.TryUpdateSelfMember(_config.ClientId, evt);
+
+        if (evt is GuildDeleteEvent left && !left.Unavailable)
+            _ = TryHandleGuildLeft(left.Id, leftGuildName);
+
         await OnEventReceivedInner(shardId, evt);
     }
 
@@ -139,6 +147,18 @@ public class Bot
         catch (Exception e)
         {
             _logger.Warning(e, "Failed to save known guild name for {GuildId}", guildId);
+        }
+    }
+
+    private async Task TryHandleGuildLeft(ulong guildId, string? name)
+    {
+        try
+        {
+            await _repo.OnGuildLeft(guildId, name);
+        }
+        catch (Exception e)
+        {
+            _logger.Warning(e, "Failed to update known guild on leave for {GuildId}", guildId);
         }
     }
 

@@ -56,6 +56,9 @@ public class Init
             var config = services.Resolve<BotConfig>();
             var coreConfig = services.Resolve<CoreConfig>();
 
+            // Fail fast at startup if BOT_OWNER_IDS contains an invalid Discord user ID.
+            config.GetOwnerIds();
+
             if (Environment.GetEnvironmentVariable("COPYCAT_MIGRATE_ONLY") == "true")
             {
                 logger.Information("Running database migrations");

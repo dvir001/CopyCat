@@ -16,13 +16,42 @@ public class BotConfig
         if (string.IsNullOrWhiteSpace(raw))
             return result;
 
-        foreach (var part in raw.Split(new[] { ',', ';', ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        foreach (var part in raw.Split(','))
         {
-            if (ulong.TryParse(part.Trim(), out var id) && id != 0)
-                result.Add(id);
+            var token = part.Trim();
+            if (token.Length == 0)
+                continue;
+
+            if (!TryParseSnowflake(token, out var id))
+                throw new FormatException("BOT_OWNER_IDS must be a comma-separated list of Discord user IDs.");
+
+            result.Add(id);
         }
 
         return result;
+    }
+
+    public static bool TryParseSnowflake(string? raw, out ulong id)
+    {
+        id = 0;
+        if (string.IsNullOrWhiteSpace(raw))
+            return false;
+
+        var token = raw.Trim();
+        if (token.Length is < 15 or > 21)
+            return false;
+
+        foreach (var ch in token)
+        {
+            if (ch is < '0' or > '9')
+                return false;
+        }
+
+        if (!ulong.TryParse(token, out var parsed) || parsed == 0 || parsed >= (1UL << 63))
+            return false;
+
+        id = parsed;
+        return true;
     }
 
     public int? MaxShardConcurrency { get; set; }

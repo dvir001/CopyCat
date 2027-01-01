@@ -6,16 +6,18 @@ namespace PluralKit.Bot;
 public class ApplicationCommand
 {
     public ApplicationCommand(ApplicationCommandType type, string name, string? description = null,
-                              ApplicationCommandOption[]? options = null)
+                              ApplicationCommandOption[]? options = null, int[]? contexts = null)
     {
         Type = type;
         Name = name;
         Description = description;
         Options = options;
+        Contexts = contexts;
     }
 
     public ApplicationCommandType Type { get; }
     public string Name { get; }
     public string Description { get; }
     public ApplicationCommandOption[]? Options { get; }
+    public int[]? Contexts { get; }
 }

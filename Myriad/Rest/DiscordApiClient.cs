@@ -37,6 +37,18 @@ public class DiscordApiClient
     public Task<Guild?> GetGuild(ulong id) =>
         _client.Get<Guild>($"/guilds/{id}", ("GetGuild", id));
 
+    public Task<PartialGuild[]?> GetCurrentUserGuilds(ulong? after = null, int limit = 200)
+    {
+        var url = $"/users/@me/guilds?limit={limit}";
+        if (after != null)
+            url += $"&after={after.Value}";
+
+        return _client.Get<PartialGuild[]>(url, ("GetCurrentUserGuilds", default));
+    }
+
+    public Task LeaveGuild(ulong guildId) =>
+        _client.Delete($"/users/@me/guilds/{guildId}", ("LeaveGuild", guildId));
+
     public Task<Channel[]> GetGuildChannels(ulong id) =>
         _client.Get<Channel[]>($"/guilds/{id}/channels", ("GetGuildChannels", id))!;
 
@@ -132,9 +144,13 @@ public class DiscordApiClient
             ("DeleteOriginalInteractionResponse", applicationId));
 
     public Task<Message?> EditOriginalInteractionResponse(ulong applicationId, string token,
-                                                          WebhookMessageEditRequest request) =>
-        _client.Patch<Message>($"/webhooks/{applicationId}/{token}/messages/@original",
-            ("EditOriginalInteractionResponse", applicationId), request);
+                                                          WebhookMessageEditRequest request,
+                                                          MultipartFile[]? files = null) =>
+        files is { Length: > 0 }
+            ? _client.PatchMultipart<Message>($"/webhooks/{applicationId}/{token}/messages/@original",
+                ("EditOriginalInteractionResponse", applicationId), request, files)
+            : _client.Patch<Message>($"/webhooks/{applicationId}/{token}/messages/@original",
+                ("EditOriginalInteractionResponse", applicationId), request);
 
     public Task ModifyGuildMember(ulong guildId, ulong userId, ModifyGuildMemberRequest request) =>
         _client.Patch<object>($"/guilds/{guildId}/members/{userId}",

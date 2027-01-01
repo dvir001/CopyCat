@@ -24,6 +24,11 @@ public class Init
         if (Environment.GetEnvironmentVariable("NOMAD_ALLOC_INDEX") is { } nodeIndex)
             Environment.SetEnvironmentVariable("PluralKit__Bot__Cluster__NodeName", $"pluralkit-{nodeIndex}");
 
+        // allow configuring bot owner IDs directly via BOT_OWNER_IDS in .env
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PluralKit__Bot__OwnerIds"))
+            && Environment.GetEnvironmentVariable("BOT_OWNER_IDS") is { } botOwnerIds)
+            Environment.SetEnvironmentVariable("PluralKit__Bot__OwnerIds", botOwnerIds);
+
         // Load configuration and run global init stuff
         var config = InitUtils.BuildConfiguration(args).Build();
         InitUtils.InitStatic();

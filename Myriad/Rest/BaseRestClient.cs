@@ -118,6 +118,19 @@ public class BaseRestClient: IAsyncDisposable
         return await ReadResponse<T>(response);
     }
 
+    public async Task<T?> PatchMultipart<T>(string path, (string endpointName, ulong major) ratelimitParams,
+                                            object? payload, MultipartFile[]? files)
+        where T : class
+    {
+        using var response = await Send(() =>
+        {
+            var request = new HttpRequestMessage(HttpMethod.Patch, _baseUrl + path);
+            SetRequestFormDataBody(request, payload, files);
+            return request;
+        }, ratelimitParams);
+        return await ReadResponse<T>(response);
+    }
+
     public async Task<T?> Put<T>(string path, (string endpointName, ulong major) ratelimitParams, object? body)
         where T : class
     {
@@ -169,6 +182,8 @@ public class BaseRestClient: IAsyncDisposable
                     ".ogg" or ".oga" => "audio/ogg",
                     ".wav" => "audio/wav",
                     ".flac" => "audio/flac",
+                    ".zip" => "application/zip",
+                    ".txt" => "text/plain",
                     _ => file.ContentType
                 };
                 if (!string.IsNullOrWhiteSpace(contentType))

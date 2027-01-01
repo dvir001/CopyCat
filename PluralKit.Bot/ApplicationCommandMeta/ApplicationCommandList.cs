@@ -101,4 +101,57 @@ public partial class ApplicationCommandTree
     public static ApplicationCommand ProxiedMessageDelete = new(ApplicationCommandType.Message, "\U0000274c Delete message");
     public static ApplicationCommand SayContextMenu = new(ApplicationCommandType.Message, "\U0001f4ac Reply as me");
     public static ApplicationCommand TtsReply = new(ApplicationCommandType.Message, "\U0001f50a Reply as me (TTS)");
+
+    // Interaction context 1 = BOT_DM (only shown in private DMs with the bot, never in servers)
+    public static ApplicationCommand Admin = new(
+        ApplicationCommandType.ChatInput,
+        "admin",
+        "Bot owner administration commands (DM only)",
+        new[]
+        {
+            new ApplicationCommandOption(ApplicationCommandOption.OptionType.Subcommand, "servers",
+                "List current servers and left servers with saved data"),
+            new ApplicationCommandOption(ApplicationCommandOption.OptionType.Subcommand, "transfer",
+                "Move all saved data from one server to another")
+            {
+                Options = new[]
+                {
+                    new ApplicationCommandOption(ApplicationCommandOption.OptionType.String, "from_server_id",
+                        "Source server ID to move data from")
+                    {
+                        Required = true
+                    },
+                    new ApplicationCommandOption(ApplicationCommandOption.OptionType.String, "to_server_id",
+                        "Target server ID to move data into")
+                    {
+                        Required = true
+                    },
+                }
+            },
+            new ApplicationCommandOption(ApplicationCommandOption.OptionType.Subcommand, "export",
+                "Export all saved data for a server as a .zip archive")
+            {
+                Options = new[]
+                {
+                    new ApplicationCommandOption(ApplicationCommandOption.OptionType.String, "server_id",
+                        "Server ID to export data for")
+                    {
+                        Required = true
+                    },
+                }
+            },
+            new ApplicationCommandOption(ApplicationCommandOption.OptionType.Subcommand, "leave",
+                "Make the bot leave a server")
+            {
+                Options = new[]
+                {
+                    new ApplicationCommandOption(ApplicationCommandOption.OptionType.String, "server_id",
+                        "Server ID to leave")
+                    {
+                        Required = true
+                    },
+                }
+            },
+        },
+        contexts: new[] { 1 });
 }

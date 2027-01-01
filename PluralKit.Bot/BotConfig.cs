@@ -4,8 +4,26 @@ public class BotConfig
 {
     public string Token { get; set; }
     public ulong ClientId { get; set; }
+    public string? OwnerIds { get; set; }
 
     public Dictionary<string, SocialLinkReplacerConfig> SocialLinkReplacers { get; set; } = new();
+
+    public HashSet<ulong> GetOwnerIds() => ParseOwnerIds(OwnerIds);
+
+    public static HashSet<ulong> ParseOwnerIds(string? raw)
+    {
+        var result = new HashSet<ulong>();
+        if (string.IsNullOrWhiteSpace(raw))
+            return result;
+
+        foreach (var part in raw.Split(new[] { ',', ';', ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (ulong.TryParse(part.Trim(), out var id) && id != 0)
+                result.Add(id);
+        }
+
+        return result;
+    }
 
     public int? MaxShardConcurrency { get; set; }
 

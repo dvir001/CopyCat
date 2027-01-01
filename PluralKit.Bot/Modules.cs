@@ -102,6 +102,7 @@ public class BotModule: Module
 
         // Application commands
         builder.RegisterType<ApplicationCommandTree>().AsSelf();
+        builder.RegisterType<ApplicationCommandAdmin>().AsSelf();
         builder.RegisterType<ApplicationCommandSay>().AsSelf();
         builder.RegisterType<ApplicationCommandTts>().AsSelf();
         builder.RegisterType<ApplicationCommandTtsReply>().AsSelf();

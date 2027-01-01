@@ -27,6 +27,8 @@ internal partial class Database: IDatabase
     private readonly NpgsqlDataSource _dataSource;
     private readonly NpgsqlDataSource _dataSourceMessages;
 
+    public bool HasSeparateMessagesDatabase => !string.IsNullOrWhiteSpace(_config.MessagesDatabase);
+
     public Database(CoreConfig config, DbConnectionCountHolder countHolder, ILogger logger,
                     IMetrics metrics)
     {

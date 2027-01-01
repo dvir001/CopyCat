@@ -28,3 +28,9 @@ public record Guild
     public Role[] Roles { get; init; }
     // public string[] Features { get; init; }
 }
+
+public record PartialGuild
+{
+    public ulong Id { get; init; }
+    public string Name { get; init; }
+}

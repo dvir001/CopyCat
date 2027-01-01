@@ -7,17 +7,22 @@ namespace PluralKit.Bot;
 
 public partial class ApplicationCommandTree
 {
-    public static async Task RegisterGlobalCommands(DiscordApiClient rest, ulong applicationId)
-    {
-        var commands = new[] { Say, Tts, TtsGroup, ProxiedMessageDelete, SayContextMenu, TtsReply }
+    public static List<ApplicationCommandRequest> BuildGlobalCommandRequests() =>
+        new[] { Say, Tts, TtsGroup, ProxiedMessageDelete, SayContextMenu, TtsReply, Admin }
             .Select(command => new ApplicationCommandRequest
             {
                 Type = command.Type,
                 Name = command.Name,
                 Description = command.Description ?? "",
-                Options = command.Options?.ToList()
+                Options = command.Options?.ToList(),
+                Contexts = command.Contexts,
+                IntegrationTypes = command.IntegrationTypes
             })
             .ToList();
+
+    public static async Task RegisterGlobalCommands(DiscordApiClient rest, ulong applicationId)
+    {
+        var commands = BuildGlobalCommandRequests();
 
         await rest.ReplaceGlobalApplicationCommands(applicationId, commands);
     }
@@ -36,6 +41,8 @@ public partial class ApplicationCommandTree
             return ctx.Execute<ApplicationCommandSay>(SayContextMenu, m => m.ShowSayReplyModal(ctx));
         else if (ctx.Event.Data!.Name == TtsReply.Name)
             return ctx.Execute<ApplicationCommandTtsReply>(TtsReply, m => m.ShowModal(ctx));
+        else if (ctx.Event.Data!.Name == Admin.Name)
+            return ctx.Execute<ApplicationCommandAdmin>(Admin, m => m.Handle(ctx));
 
         return null;
     }
@@ -57,6 +64,8 @@ public partial class ApplicationCommandTree
             return ctx.Execute<ApplicationCommandProxiedMessage>(null, m => m.DeleteMessageButton(ctx));
         if (ctx.CustomId == ApplicationCommandProxiedMessage.ReplyButtonId)
             return ctx.Execute<ApplicationCommandSay>(null, m => m.ShowSayReplyModal(ctx));
+        if (ctx.CustomId != null && ApplicationCommandAdmin.HandlesComponent(ctx.CustomId))
+            return ctx.Execute<ApplicationCommandAdmin>(null, m => m.HandleComponent(ctx));
 
         return null;
     }
@@ -67,6 +76,8 @@ public partial class ApplicationCommandTree
             return ctx.ExecuteAutocomplete<ApplicationCommandTts>(Tts, m => m.Autocomplete(ctx));
         if (ctx.Event.Data!.Name == TtsGroup.Name)
             return ctx.ExecuteAutocomplete<ApplicationCommandTts>(TtsGroup, m => m.AutocompleteGroup(ctx));
+        if (ctx.Event.Data!.Name == Admin.Name)
+            return ctx.ExecuteAutocomplete<ApplicationCommandAdmin>(Admin, m => m.Autocomplete(ctx));
 
         return null;
     }

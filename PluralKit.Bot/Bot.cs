@@ -31,13 +31,14 @@ public class Bot
     private readonly IMetrics _metrics;
     private readonly DiscordApiClient _rest;
     private readonly RedisService _redis;
+    private readonly ModelRepository _repo;
     private readonly ILifetimeScope _services;
     private readonly RuntimeConfigService _runtimeConfig;
 
     private Timer _periodicTask; // Never read, just kept here for GC reasons
 
     public Bot(ILifetimeScope services, ILogger logger, PeriodicStatCollector collector, IMetrics metrics,
-               BotConfig config, RedisService redis,
+               BotConfig config, RedisService redis, ModelRepository repo,
                ErrorMessageService errorMessageService, CommandMessageService commandMessageService,
                Cluster cluster, DiscordApiClient rest, IDiscordCache cache, RuntimeConfigService runtimeConfig)
     {
@@ -51,6 +52,7 @@ public class Bot
         _cluster = cluster;
         _rest = rest;
         _redis = redis;
+        _repo = repo;
         _cache = cache;
         _runtimeConfig = runtimeConfig;
     }
@@ -101,9 +103,17 @@ public class Bot
     {
         if (_runtimeConfig.Exists("disable_events")) return;
 
+        string? leftGuildName = null;
+        if (evt is GuildDeleteEvent gd && !gd.Unavailable)
+            leftGuildName = (await _cache.TryGetGuild(gd.Id))?.Name;
+
         // we HandleGatewayEvent **before** getting the own user, because the own user is set in HandleGatewayEvent for ReadyEvent
         await _cache.HandleGatewayEvent(evt);
         await _cache.TryUpdateSelfMember(_config.ClientId, evt);
+
+        if (evt is GuildDeleteEvent left && !left.Unavailable)
+            _ = TryHandleGuildLeft(left.Id, leftGuildName);
+
         await OnEventReceivedInner(shardId, evt);
     }
 
@@ -112,6 +122,8 @@ public class Bot
         // HandleEvent takes a type parameter, automatically inferred by the event type
         // It will then look up an IEventHandler<TypeOfEvent> in the DI container and call that object's handler method
         // For registering new ones, see Modules.cs
+        if (evt is Guild guild && !string.IsNullOrWhiteSpace(guild.Name))
+            _ = TrySaveKnownGuild(guild.Id, guild.Name);
         if (evt is MessageCreateEvent mc)
             await HandleEvent(shardId, mc);
         if (evt is MessageUpdateEvent mu)
@@ -124,6 +136,30 @@ public class Bot
             await HandleEvent(shardId, mra);
         if (evt is InteractionCreateEvent ic)
             await HandleEvent(shardId, ic);
+    }
+
+    private async Task TrySaveKnownGuild(ulong guildId, string name)
+    {
+        try
+        {
+            await _repo.UpsertKnownGuild(guildId, name);
+        }
+        catch (Exception e)
+        {
+            _logger.Warning(e, "Failed to save known guild name for {GuildId}", guildId);
+        }
+    }
+
+    private async Task TryHandleGuildLeft(ulong guildId, string? name)
+    {
+        try
+        {
+            await _repo.OnGuildLeft(guildId, name);
+        }
+        catch (Exception e)
+        {
+            _logger.Warning(e, "Failed to update known guild on leave for {GuildId}", guildId);
+        }
     }
 
     public async Task Shutdown()

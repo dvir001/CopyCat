@@ -104,15 +104,60 @@ public class InteractionContext
             });
     }
 
-    public async Task EditReply(string? content = null, Embed[]? embeds = null)
+    public async Task EditReply(string? content = null, Embed[]? embeds = null, MultipartFile[]? files = null,
+                                MessageComponent[]? components = null)
     {
         var applicationId = _provider.Resolve<BotConfig>().ClientId;
+        var attachments = files is { Length: > 0 }
+            ? files.Select((f, idx) => new AttachmentRequest
+            {
+                Id = (ulong)idx,
+                Description = f.Description,
+                Filename = f.Filename,
+                Waveform = f.Waveform,
+                DurationSecs = f.DurationSecs,
+                IsSpoiler = f.IsSpoiler
+            }).ToArray()
+            : Optional<AttachmentRequest[]?>.None();
+
         await Rest.EditOriginalInteractionResponse(applicationId, Event.Token,
             new WebhookMessageEditRequest
             {
                 Content = content,
                 Embeds = embeds ?? Array.Empty<Embed>(),
-            });
+                Attachments = attachments,
+                Components = components != null
+                    ? Optional<MessageComponent[]?>.Some(components)
+                    : Optional<MessageComponent[]?>.None(),
+            }, files);
+    }
+
+    public async Task SendFollowup(string? content = null, Embed[]? embeds = null, MultipartFile[]? files = null,
+                                   MessageComponent[]? components = null)
+    {
+        var applicationId = _provider.Resolve<BotConfig>().ClientId;
+        var attachments = files is { Length: > 0 }
+            ? files.Select((f, idx) => new AttachmentRequest
+            {
+                Id = (ulong)idx,
+                Description = f.Description,
+                Filename = f.Filename,
+                Waveform = f.Waveform,
+                DurationSecs = f.DurationSecs,
+                IsSpoiler = f.IsSpoiler
+            }).ToArray()
+            : Optional<AttachmentRequest[]?>.None();
+
+        await Rest.CreateInteractionFollowup(applicationId, Event.Token,
+            new WebhookMessageEditRequest
+            {
+                Content = content,
+                Embeds = embeds ?? Array.Empty<Embed>(),
+                Attachments = attachments,
+                Components = components != null
+                    ? Optional<MessageComponent[]?>.Some(components)
+                    : Optional<MessageComponent[]?>.None(),
+            }, files);
     }
 
     public async Task Reply(MessageComponent[] components = null, AllowedMentions? mentions = null)
@@ -126,13 +171,13 @@ public class InteractionContext
             });
     }
 
-    public async Task Defer()
+    public async Task Defer(bool ephemeral = true)
     {
         await Respond(InteractionResponse.ResponseType.DeferredChannelMessageWithSource,
             new InteractionApplicationCommandCallbackData
             {
                 Components = Array.Empty<MessageComponent>(),
-                Flags = Message.MessageFlags.Ephemeral,
+                Flags = ephemeral ? Message.MessageFlags.Ephemeral : 0,
             });
     }
 
